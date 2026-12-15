@@ -3,7 +3,7 @@
 
 Berdasarkan keputusan pengguna:
 1. **Mode**: **Full Digital Web App** (Siswa bermain langsung di perangkat, pion bergerak digital, LKPD & lencana terintegrasi).
-2. **Aset Visual**: Menggunakan gambar asli [image.png](file:///D:/Gameboard/image.png) (1600 × 1600 px) sebagai background kanvas papan permainan.
+2. **Aset Visual**: Menggunakan gambar asli [board-bg.png](../design/board-bg.png) (1600 × 1600 px, terkompresi menjadi `public/board-bg.webp`) sebagai background kanvas papan permainan.
 3. **Fitur Tambahan**: **Pre-test & Post-test** terintegrasi langsung dalam sistem untuk mengukur peningkatan keterampilan berpikir kritis siswa.
 
 ### 📑 Daftar Isi
@@ -26,7 +26,7 @@ Berdasarkan keputusan pengguna:
 
 ## 1. Rekomendasi Tech Stack Paling Sesuai
 
-Untuk mengolah mentahan [image.png](file:///D:/Gameboard/image.png) (1600 × 1600 px) menjadi papan interaktif yang cepat, mulus, dan tahan terhadap kondisi internet sekolah, stack terbaik yang direkomendasikan adalah:
+Untuk mengolah mentahan [board-bg.png](../design/board-bg.png) (1600 × 1600 px) menjadi papan interaktif yang cepat, mulus, dan tahan terhadap kondisi internet sekolah, stack terbaik yang direkomendasikan adalah:
 
 ```mermaid
 flowchart TD

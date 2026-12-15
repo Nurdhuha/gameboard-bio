@@ -27,7 +27,7 @@ Database menggunakan **PostgreSQL** yang kompatibel penuh dengan **Supabase (Fre
 
 ## ⚙️ 2. Konfigurasi Lingkungan (`.env`)
 
-Buka file [`.env`](./.env) di dalam folder `backend/`, lalu masukkan connection string Anda:
+Salin [`.env.example`](./.env.example) menjadi `.env` di dalam folder `backend/`, lalu masukkan connection string Anda:
 
 ```env
 PORT=5000
