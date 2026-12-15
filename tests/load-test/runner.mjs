@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import { PROFILES } from './config.mjs';
 import { MetricsCollector, saveReport } from './metrics.mjs';
 import { cleanupTestSessions } from './cleanup.mjs';
@@ -69,6 +71,16 @@ async function main() {
       teacherSessions.push(ctx);
       console.log(`   ✓ Kelas ${i + 1}: Kode ${ctx.roomCode} (${ctx.teams.length} kelompok)`);
     }
+
+    try {
+      const reportsDir = path.resolve(process.cwd(), 'tests/load-test/reports');
+      fs.mkdirSync(reportsDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(reportsDir, 'last-run-sessions.json'),
+        JSON.stringify(teacherSessions.map(({ roomCode, token }) => ({ roomCode, token })), null, 2),
+        'utf8'
+      );
+    } catch {}
 
     // Jalankan loop guru secara paralel
     const teacherStop = new AbortController();

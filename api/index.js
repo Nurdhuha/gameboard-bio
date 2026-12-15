@@ -16,7 +16,12 @@ import multer from "multer";
 import path from "path";
 import fs from "fs";
 dotenv.config();
-var connectionString = process.env.DATABASE_URL;
+var rawConnectionString = process.env.DATABASE_URL;
+// Di Vercel Serverless + Supabase Pooler, otomatis arahkan port 5432 (Session Mode, maks 15 koneksi)
+// ke port 6543 (Transaction Mode, mendukung ratusan klien serverless bersamaan)
+var connectionString = rawConnectionString && process.env.VERCEL
+  ? rawConnectionString.replace(/(\.pooler\.supabase\.com):5432(\/|\?|$)/i, "$1:6543$2")
+  : rawConnectionString;
 var knexConfig = {
   client: "pg",
   connection: connectionString ? {
@@ -31,8 +36,9 @@ var knexConfig = {
   },
   pool: {
     min: 0,
-    max: process.env.VERCEL ? 8 : 15,
-    idleTimeoutMillis: 3e4
+    max: process.env.VERCEL ? 2 : 10,
+    idleTimeoutMillis: process.env.VERCEL ? 5e3 : 3e4,
+    acquireTimeoutMillis: 15e3
   }
 };
 var db = knex(knexConfig);
@@ -332,25 +338,47 @@ async function createSession(req, res) {
 async function getSession(req, res) {
   try {
     const rawCode = String(req.params.roomCode || "").toUpperCase().trim();
+    const strippedCode = rawCode.replace(/[^A-Z0-9]/g, "");
     const cacheKey = normalizeCodeKey(rawCode);
     const cached = sessionSnapshotCache.get(cacheKey);
     if (cached && Date.now() - cached.ts < SESSION_SNAPSHOT_TTL_MS) {
       res.json(cached.payload);
       return;
     }
-    const session = await findSessionByCode(rawCode);
-    if (!session) {
+
+    const snapshotSelect = [
+      "s.*",
+      db.raw("COALESCE((SELECT json_agg(t ORDER BY t.team_number ASC) FROM teams t WHERE t.session_id = s.id), '[]'::json) AS _teams"),
+      db.raw("COALESCE((SELECT json_agg(sub ORDER BY sub.submitted_at DESC) FROM lkpd_submissions sub WHERE sub.session_id = s.id), '[]'::json) AS _submissions"),
+      db.raw("COALESCE((SELECT json_agg(bc ORDER BY bc.claimed_at ASC) FROM badge_claims bc WHERE bc.session_id = s.id), '[]'::json) AS _badge_claims")
+    ];
+
+    let row = await db("game_sessions as s").select(snapshotSelect).where("s.room_code", rawCode).first();
+    if (!row && strippedCode && strippedCode !== rawCode) {
+      row = await db("game_sessions as s").select(snapshotSelect).where("s.room_code", strippedCode).first();
+    }
+    if (!row && strippedCode) {
+      row = await db("game_sessions as s").select(snapshotSelect).whereRaw("UPPER(REPLACE(s.room_code, '-', '')) = ?", [strippedCode]).first();
+    }
+
+    if (!row) {
       res.status(404).json({ success: false, message: `Sesi kelas dengan kode ${rawCode} tidak ditemukan.` });
       return;
     }
-    const [teams, submissions, badgeClaims] = await Promise.all([
-      db("teams").where({ session_id: session.id }).orderBy("team_number", "asc"),
-      db("lkpd_submissions").where({ session_id: session.id }).orderBy("submitted_at", "desc"),
-      db("badge_claims").where({ session_id: session.id }).orderBy("claimed_at", "asc")
-    ]);
+
+    const { _teams, _submissions, _badge_claims, ...sessionRow } = row;
+    if (strippedCode) {
+      if (sessionIdCache.size > 500) sessionIdCache.clear();
+      sessionIdCache.set(strippedCode, sessionRow.id);
+    }
+
+    const teams = Array.isArray(_teams) ? _teams : [];
+    const submissions = Array.isArray(_submissions) ? _submissions : [];
+    const badgeClaims = Array.isArray(_badge_claims) ? _badge_claims : [];
+
     const payload = {
       success: true,
-      session: formatSession(session),
+      session: formatSession(sessionRow),
       teams: teams.map(formatTeam),
       submissions,
       badgeClaims

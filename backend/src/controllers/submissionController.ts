@@ -128,12 +128,13 @@ export async function gradeSubmission(req: Request, res: Response): Promise<void
       return;
     }
 
+    const now = new Date();
     const [submission] = await db('lkpd_submissions')
       .where({ id })
       .update({
         score,
         teacher_feedback: teacherFeedback !== undefined ? teacherFeedback : null,
-        graded_at: new Date(),
+        graded_at: now,
       })
       .returning('*');
 
@@ -142,16 +143,16 @@ export async function gradeSubmission(req: Request, res: Response): Promise<void
       return;
     }
 
-    // Perbarui akumulasi nilai LKPD tim
-    const totalScoreResult = await db('lkpd_submissions')
-      .where({ session_id: submission.session_id, team_id: submission.team_id })
-      .sum('score as total');
-
-    const totalLkpd = Number(totalScoreResult[0]?.total) || 0;
-
+    // Perbarui akumulasi nilai LKPD tim secara atomik
     const [updatedTeam] = await db('teams')
       .where({ id: submission.team_id })
-      .update({ total_lkpd_score: totalLkpd, updated_at: new Date() })
+      .update({
+        total_lkpd_score: db.raw(
+          '(SELECT COALESCE(SUM(score), 0) FROM lkpd_submissions WHERE session_id = ? AND team_id = ?)',
+          [submission.session_id, submission.team_id]
+        ),
+        updated_at: now,
+      })
       .returning('*');
 
     res.json({

@@ -6,7 +6,14 @@ import path from 'path';
 
 dotenv.config();
 
-const connectionString = process.env.DATABASE_URL;
+const rawConnectionString = process.env.DATABASE_URL;
+
+// Di Vercel Serverless + Supabase Pooler, otomatis arahkan port 5432 (Session Mode, maks 15 koneksi)
+// ke port 6543 (Transaction Mode, mendukung ratusan klien serverless bersamaan)
+const connectionString =
+  rawConnectionString && process.env.VERCEL
+    ? rawConnectionString.replace(/(\.pooler\.supabase\.com):5432(\/|\?|$)/i, '$1:6543$2')
+    : rawConnectionString;
 
 // Konfigurasi koneksi Knex ke PostgreSQL (Supabase)
 const knexConfig: Knex.Config = {
@@ -36,8 +43,9 @@ const knexConfig: Knex.Config = {
       },
   pool: {
     min: 0,
-    max: process.env.VERCEL ? 3 : 10,
-    idleTimeoutMillis: 30000,
+    max: process.env.VERCEL ? 2 : 10,
+    idleTimeoutMillis: process.env.VERCEL ? 5000 : 30000,
+    acquireTimeoutMillis: 15000,
   },
 };
 

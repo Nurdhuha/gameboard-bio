@@ -3,8 +3,12 @@ import { db } from '../config/database';
 import { AuthRequest } from '../middlewares/authMiddleware';
 
 function generateRoomCode(): string {
-  const num = Math.floor(100 + Math.random() * 900);
-  return `ECO${num}`;
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let result = 'ECO';
+  for (let i = 0; i < 3; i++) {
+    result += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return result;
 }
 
 export const INITIAL_TEAM_PRESETS = [
@@ -105,30 +109,43 @@ export async function getSession(req: Request, res: Response): Promise<void> {
     const rawCode = String(req.params.roomCode || '').toUpperCase().trim();
     const strippedCode = rawCode.replace(/[^A-Z0-9]/g, '');
 
-    let session = await db('game_sessions').where({ room_code: rawCode }).first();
-    if (!session && strippedCode && strippedCode !== rawCode) {
-      session = await db('game_sessions').where({ room_code: strippedCode }).first();
+    const snapshotSelect = [
+      's.*',
+      db.raw(
+        "COALESCE((SELECT json_agg(t ORDER BY t.team_number ASC) FROM teams t WHERE t.session_id = s.id), '[]'::json) AS _teams"
+      ),
+      db.raw(
+        "COALESCE((SELECT json_agg(sub ORDER BY sub.submitted_at DESC) FROM lkpd_submissions sub WHERE sub.session_id = s.id), '[]'::json) AS _submissions"
+      ),
+      db.raw(
+        "COALESCE((SELECT json_agg(bc ORDER BY bc.claimed_at ASC) FROM badge_claims bc WHERE bc.session_id = s.id), '[]'::json) AS _badge_claims"
+      ),
+    ];
+
+    let row: any = await db('game_sessions as s').select(snapshotSelect).where('s.room_code', rawCode).first();
+    if (!row && strippedCode && strippedCode !== rawCode) {
+      row = await db('game_sessions as s').select(snapshotSelect).where('s.room_code', strippedCode).first();
     }
-    if (!session && strippedCode) {
-      session = await db('game_sessions')
-        .whereRaw("UPPER(REPLACE(room_code, '-', '')) = ?", [strippedCode])
+    if (!row && strippedCode) {
+      row = await db('game_sessions as s')
+        .select(snapshotSelect)
+        .whereRaw("UPPER(REPLACE(s.room_code, '-', '')) = ?", [strippedCode])
         .first();
     }
 
-    if (!session) {
+    if (!row) {
       res.status(404).json({ success: false, message: `Sesi kelas dengan kode ${rawCode} tidak ditemukan.` });
       return;
     }
 
-    const [teams, submissions, badgeClaims] = await Promise.all([
-      db('teams').where({ session_id: session.id }).orderBy('team_number', 'asc'),
-      db('lkpd_submissions').where({ session_id: session.id }).orderBy('submitted_at', 'desc'),
-      db('badge_claims').where({ session_id: session.id }).orderBy('claimed_at', 'asc'),
-    ]);
+    const { _teams, _submissions, _badge_claims, ...sessionRow } = row;
+    const teams = Array.isArray(_teams) ? _teams : [];
+    const submissions = Array.isArray(_submissions) ? _submissions : [];
+    const badgeClaims = Array.isArray(_badge_claims) ? _badge_claims : [];
 
     res.json({
       success: true,
-      session: formatSession(session),
+      session: formatSession(sessionRow),
       teams: teams.map(formatTeam),
       submissions,
       badgeClaims,
