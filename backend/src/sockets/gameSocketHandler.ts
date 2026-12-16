@@ -1,7 +1,9 @@
 import { Server, Socket } from 'socket.io';
+import jwt from 'jsonwebtoken';
 import { db } from '../config/database';
 import { claimSpeedBadge } from '../services/badgeService';
 import { formatSession, formatTeam } from '../controllers/sessionController';
+import { getJwtSecret } from '../middlewares/authMiddleware';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -15,6 +17,20 @@ async function findSession(roomCode: string) {
 }
 
 export function registerGameSocketHandlers(io: Server): void {
+  io.use((socket, next) => {
+    const rawToken =
+      (socket.handshake.auth?.token as string | undefined) ||
+      (socket.handshake.headers?.authorization?.replace(/^Bearer\s+/i, '') ?? undefined);
+    if (rawToken) {
+      try {
+        socket.data.teacher = jwt.verify(rawToken, getJwtSecret());
+      } catch {
+        // Biarkan klien siswa tetap terhubung tanpa hak guru
+      }
+    }
+    next();
+  });
+
   io.on('connection', (socket: Socket) => {
     console.log(`🔌 Klien terhubung via WebSocket: ${socket.id}`);
 
@@ -153,6 +169,10 @@ export function registerGameSocketHandlers(io: Server): void {
 
     // 5. Penilaian Rubrik Guru
     socket.on('teacher:grade', async ({ roomCode, submissionId, score, teacherFeedback }: { roomCode: string; submissionId: string; score: number; teacherFeedback?: string }) => {
+      if (!socket.data.teacher) {
+        socket.emit('auth:error', { message: 'Autentikasi guru diperlukan untuk menilai LKPD.' });
+        return;
+      }
       if (!roomCode || !submissionId || score === undefined) return;
       const normalizedRoom = roomCode.toUpperCase().trim();
 
@@ -222,6 +242,10 @@ export function registerGameSocketHandlers(io: Server): void {
 
     // 7. Penggantian Fase Permainan oleh Guru
     socket.on('phase:update', async ({ roomCode, phase, activeZone }: { roomCode: string; phase: string; activeZone?: number }) => {
+      if (!socket.data.teacher) {
+        socket.emit('auth:error', { message: 'Autentikasi guru diperlukan untuk mengubah fase permainan.' });
+        return;
+      }
       if (!roomCode || !phase) return;
       const normalizedRoom = roomCode.toUpperCase().trim();
 
@@ -244,6 +268,10 @@ export function registerGameSocketHandlers(io: Server): void {
 
     // 8. Guru Memulai Permainan dari Ruang Tunggu (Lobby -> Spin/Board)
     socket.on('game:start', async ({ roomCode, initialPhase = 'spin' }: { roomCode: string; initialPhase?: string }) => {
+      if (!socket.data.teacher) {
+        socket.emit('auth:error', { message: 'Autentikasi guru diperlukan untuk memulai permainan.' });
+        return;
+      }
       if (!roomCode) return;
       const normalizedRoom = roomCode.toUpperCase().trim();
 
@@ -267,6 +295,10 @@ export function registerGameSocketHandlers(io: Server): void {
 
     // 9. Guru Mengakhiri Sesi Kelas (Hapus Progres & Jawaban)
     socket.on('class:end', async ({ roomCode }: { roomCode: string }) => {
+      if (!socket.data.teacher) {
+        socket.emit('auth:error', { message: 'Autentikasi guru diperlukan untuk mengakhiri sesi kelas.' });
+        return;
+      }
       if (!roomCode) return;
       const normalizedRoom = roomCode.toUpperCase().trim();
 

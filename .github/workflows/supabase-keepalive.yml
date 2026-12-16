@@ -12,4 +12,4 @@ jobs:
     steps:
       - name: Ping Ecoplay Keep-Alive Endpoint
         run: |
-          curl -fsSL "https://ecoplay-web.vercel.app/api/keepalive"
+          curl -fsSL "${{ vars.APP_URL || 'https://ecoplay-web.vercel.app' }}/api/keepalive"

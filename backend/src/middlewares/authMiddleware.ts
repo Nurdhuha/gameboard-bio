@@ -39,3 +39,28 @@ export function authMiddleware(req: AuthRequest, res: Response, next: NextFuncti
     res.status(403).json({ success: false, message: 'Akses ditolak: Token tidak valid atau telah kedaluwarsa.' });
   }
 }
+
+const authRateLimits = new Map<string, { count: number; resetAt: number }>();
+
+export function authRateLimiter(req: Request, res: Response, next: NextFunction): void {
+  const ip = req.ip || (req.headers['x-forwarded-for'] as string) || 'unknown';
+  const now = Date.now();
+  const windowMs = 15 * 60 * 1000;
+  const maxRequests = 20;
+
+  const entry = authRateLimits.get(ip);
+  if (!entry || now > entry.resetAt) {
+    if (authRateLimits.size > 1000) authRateLimits.clear();
+    authRateLimits.set(ip, { count: 1, resetAt: now + windowMs });
+    next();
+    return;
+  }
+
+  if (entry.count >= maxRequests) {
+    res.status(429).json({ success: false, message: 'Terlalu banyak percobaan autentikasi. Silakan coba lagi nanti.' });
+    return;
+  }
+
+  entry.count++;
+  next();
+}

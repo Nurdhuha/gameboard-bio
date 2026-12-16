@@ -156,9 +156,28 @@ function authMiddleware(req, res, next) {
     res.status(403).json({ success: false, message: "Akses ditolak: Token tidak valid atau telah kedaluwarsa." });
   }
 }
+var authRateLimits = /* @__PURE__ */ new Map();
+function authRateLimiter(req, res, next) {
+  const ip = req.ip || req.headers["x-forwarded-for"] || "unknown";
+  const now = Date.now();
+  const windowMs = 15 * 60 * 1e3;
+  const maxRequests = 20;
+  const entry = authRateLimits.get(ip);
+  if (!entry || now > entry.resetAt) {
+    if (authRateLimits.size > 1e3) authRateLimits.clear();
+    authRateLimits.set(ip, { count: 1, resetAt: now + windowMs });
+    return next();
+  }
+  if (entry.count >= maxRequests) {
+    res.status(429).json({ success: false, message: "Terlalu banyak percobaan autentikasi. Silakan coba lagi nanti." });
+    return;
+  }
+  entry.count++;
+  next();
+}
 var router = Router();
-router.post("/register", register);
-router.post("/login", login);
+router.post("/register", authRateLimiter, register);
+router.post("/login", authRateLimiter, login);
 router.get("/me", authMiddleware, getMe);
 var authRoutes_default = router;
 function generateRoomCode() {
