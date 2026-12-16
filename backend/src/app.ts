@@ -1,6 +1,5 @@
 import express, { Application, Request, Response } from 'express';
 import cors from 'cors';
-import path from 'path';
 import authRoutes from './routes/authRoutes';
 import sessionRoutes from './routes/sessionRoutes';
 import { errorHandler } from './middlewares/errorHandler';
@@ -22,8 +21,10 @@ export function createApp(): Application {
         // Izinkan request tanpa origin (seperti mobile apps, curl, postman) atau domain yang cocok
         if (!origin || allowedOrigins.includes(origin) || origin.endsWith('.vercel.app')) {
           callback(null, true);
-        } else {
+        } else if (process.env.NODE_ENV !== 'production' && !process.env.VERCEL) {
           callback(null, true); // Toleran untuk mode dev
+        } else {
+          callback(new Error('Origin tidak diizinkan oleh kebijakan CORS.'));
         }
       },
       credentials: true,
@@ -33,12 +34,6 @@ export function createApp(): Application {
 
   app.use(express.json({ limit: '10mb' }));
   app.use(express.urlencoded({ extended: true, limit: '10mb' }));
-
-  // Sajikan berkas statis foto observasi yang diunggah
-  const uploadDir = process.env.VERCEL
-    ? path.join('/tmp', 'uploads')
-    : path.resolve(process.cwd(), 'uploads');
-  app.use('/uploads', express.static(uploadDir));
 
   // Endpoint Cek Kesehatan (Healthcheck)
   app.get(['/api/health', '/health', '/api', '/api/index.ts'], (_req: Request, res: Response) => {

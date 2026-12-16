@@ -9,6 +9,17 @@ export interface AuthRequest extends Request {
   };
 }
 
+export function getJwtSecret(): string {
+  const secret = process.env.JWT_SECRET;
+  if (!secret) {
+    if (process.env.NODE_ENV === 'production' || process.env.VERCEL) {
+      throw new Error('JWT_SECRET environment variable wajib diatur di lingkungan produksi.');
+    }
+    return 'ecoplay-dev-secret-key';
+  }
+  return secret;
+}
+
 export function authMiddleware(req: AuthRequest, res: Response, next: NextFunction): void {
   const authHeader = req.headers.authorization;
 
@@ -18,7 +29,7 @@ export function authMiddleware(req: AuthRequest, res: Response, next: NextFuncti
   }
 
   const token = authHeader.split(' ')[1];
-  const secret = process.env.JWT_SECRET || 'ecoplay-default-secret-key';
+  const secret = getJwtSecret();
 
   try {
     const decoded = jwt.verify(token, secret) as { id: string; email: string; name: string };

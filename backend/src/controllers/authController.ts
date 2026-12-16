@@ -2,7 +2,7 @@ import { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { db } from '../config/database';
-import { AuthRequest } from '../middlewares/authMiddleware';
+import { AuthRequest, getJwtSecret } from '../middlewares/authMiddleware';
 
 export async function register(req: Request, res: Response): Promise<void> {
   try {
@@ -30,7 +30,7 @@ export async function register(req: Request, res: Response): Promise<void> {
       })
       .returning(['id', 'name', 'email', 'created_at']);
 
-    const secret = process.env.JWT_SECRET || 'ecoplay-default-secret-key';
+    const secret = getJwtSecret();
     const token = jwt.sign({ id: teacher.id, email: teacher.email, name: teacher.name }, secret, {
       expiresIn: '7d',
     });
@@ -67,7 +67,7 @@ export async function login(req: Request, res: Response): Promise<void> {
       return;
     }
 
-    const secret = process.env.JWT_SECRET || 'ecoplay-default-secret-key';
+    const secret = getJwtSecret();
     const token = jwt.sign({ id: teacher.id, email: teacher.email, name: teacher.name }, secret, {
       expiresIn: '7d',
     });

@@ -12,9 +12,7 @@ import dotenv from "dotenv";
 import jwt2 from "jsonwebtoken";
 import { Router as Router2 } from "express";
 import ExcelJS from "exceljs";
-import multer from "multer";
 import path from "path";
-import fs from "fs";
 dotenv.config();
 var rawConnectionString = process.env.DATABASE_URL;
 // Di Vercel Serverless + Supabase Pooler, otomatis arahkan port 5432 (Session Mode, maks 15 koneksi)
@@ -41,6 +39,16 @@ var knexConfig = {
     acquireTimeoutMillis: 15e3
   }
 };
+function getJwtSecret() {
+  const secret = process.env.JWT_SECRET;
+  if (!secret) {
+    if (process.env.NODE_ENV === "production" || process.env.VERCEL) {
+      throw new Error("JWT_SECRET environment variable wajib diatur di lingkungan produksi.");
+    }
+    return "ecoplay-dev-secret-key";
+  }
+  return secret;
+}
 var db = knex(knexConfig);
 async function register(req, res) {
   try {
@@ -61,7 +69,7 @@ async function register(req, res) {
       email: email.toLowerCase(),
       password_hash: passwordHash
     }).returning(["id", "name", "email", "created_at"]);
-    const secret = process.env.JWT_SECRET || "ecoplay-default-secret-key";
+    const secret = getJwtSecret();
     const token = jwt.sign({ id: teacher.id, email: teacher.email, name: teacher.name }, secret, {
       expiresIn: "7d"
     });
@@ -92,7 +100,7 @@ async function login(req, res) {
       res.status(401).json({ success: false, message: "Email atau password tidak sesuai." });
       return;
     }
-    const secret = process.env.JWT_SECRET || "ecoplay-default-secret-key";
+    const secret = getJwtSecret();
     const token = jwt.sign({ id: teacher.id, email: teacher.email, name: teacher.name }, secret, {
       expiresIn: "7d"
     });
@@ -275,6 +283,14 @@ async function updateTeamPresence(req, res) {
     res.status(500).json({ success: false, message: error.message || "Gagal memperbarui status kelompok." });
   }
 }
+function assertTeacherOwnsSession(req, res, session) {
+  if (req.teacher?.id && session.teacher_id && String(session.teacher_id).toLowerCase() !== String(req.teacher.id).toLowerCase()) {
+    res.status(403).json({ success: false, message: "Anda tidak memiliki izin untuk mengelola sesi ini." });
+    return false;
+  }
+  return true;
+}
+
 async function removeTeam(req, res) {
   try {
     const session = await findSessionByCode(req.params.roomCode);
@@ -282,12 +298,14 @@ async function removeTeam(req, res) {
       res.status(404).json({ success: false, message: "Sesi kelas tidak ditemukan." });
       return;
     }
+    if (!assertTeacherOwnsSession(req, res, session)) return;
     const count = await db("teams").where({ session_id: session.id }).count("id as c").first();
     if (Number(count?.c || 0) <= 2) {
       res.status(400).json({ success: false, message: "Minimal harus ada 2 kelompok dalam permainan." });
       return;
     }
     await db("teams").where({ session_id: session.id, team_number: Number(req.params.teamNumber) }).delete();
+    invalidateSessionCache(req.params.roomCode);
     const teams = await db("teams").where({ session_id: session.id }).orderBy("team_number", "asc");
     res.json({ success: true, teams: teams.map(formatTeam) });
   } catch (error) {
@@ -861,25 +879,6 @@ async function gradeSubmission(req, res) {
     res.status(500).json({ success: false, message: error.message || "Gagal menyimpan penilaian." });
   }
 }
-async function uploadPhoto(req, res) {
-  try {
-    if (!req.file) {
-      res.status(400).json({ success: false, message: "Berkas foto tidak ditemukan." });
-      return;
-    }
-    const host = req.get("host") || "localhost:5000";
-    const protocol = req.protocol || "http";
-    const photoUrl = `${protocol}://${host}/uploads/${req.file.filename}`;
-    res.json({
-      success: true,
-      message: "Foto observasi berhasil diunggah.",
-      filename: req.file.filename,
-      photoUrl
-    });
-  } catch (error) {
-    res.status(500).json({ success: false, message: error.message || "Gagal mengunggah foto." });
-  }
-}
 async function exportExcel(req, res) {
   try {
     const rawCode = String(req.params.roomCode || "").toUpperCase().trim();
@@ -900,59 +899,24 @@ async function exportExcel(req, res) {
     res.status(500).json({ success: false, message: error.message || "Gagal mengekspor laporan Excel." });
   }
 }
-var uploadDir = process.env.VERCEL ? path.join("/tmp", "uploads") : path.resolve(process.cwd(), "uploads");
-try {
-  if (!fs.existsSync(uploadDir)) {
-    fs.mkdirSync(uploadDir, { recursive: true });
-  }
-} catch {
-}
-var storage = multer.diskStorage({
-  destination: (_req, _file, cb) => {
-    cb(null, uploadDir);
-  },
-  filename: (req, file, cb) => {
-    const roomCode = req.params.roomCode || "GENERAL";
-    const timestamp = Date.now();
-    const randomSuffix = Math.round(Math.random() * 1e4);
-    const ext = path.extname(file.originalname).toLowerCase() || ".jpg";
-    cb(null, `foto-${roomCode}-${timestamp}-${randomSuffix}${ext}`);
-  }
-});
-var upload = multer({
-  storage,
-  limits: {
-    fileSize: 5 * 1024 * 1024
-    // Maksimal 5 MB
-  },
-  fileFilter: (_req, file, cb) => {
-    const allowedMimes = ["image/jpeg", "image/png", "image/webp", "image/jpg"];
-    if (allowedMimes.includes(file.mimetype)) {
-      cb(null, true);
-    } else {
-      cb(new Error("Format berkas tidak didukung. Harap unggah format JPG, PNG, atau WEBP."));
-    }
-  }
-});
 var router2 = Router2();
 router2.post("/", authMiddleware, createSession);
 router2.post("/create", authMiddleware, createSession);
 router2.get("/my/list", authMiddleware, getTeacherSessions);
 router2.get("/:roomCode", getSession);
-router2.post("/:roomCode/start", startSession);
-router2.patch("/:roomCode/phase", updatePhase);
-router2.post("/:roomCode/reset", resetSession);
-router2.post("/:roomCode/end", endSession);
+router2.post("/:roomCode/start", authMiddleware, startSession);
+router2.patch("/:roomCode/phase", authMiddleware, updatePhase);
+router2.post("/:roomCode/reset", authMiddleware, resetSession);
+router2.post("/:roomCode/end", authMiddleware, endSession);
 router2.delete("/:roomCode", authMiddleware, deleteSession);
 router2.get("/:roomCode/teams", getTeams);
 router2.post("/:roomCode/teams", addTeam);
 router2.post("/:roomCode/teams/:teamNumber/presence", updateTeamPresence);
-router2.delete("/:roomCode/teams/:teamNumber", removeTeam);
+router2.delete("/:roomCode/teams/:teamNumber", authMiddleware, removeTeam);
 router2.patch("/:roomCode/teams/:teamId/pawn", updatePawn);
 router2.get("/:roomCode/submissions", getSubmissions);
 router2.post("/:roomCode/submissions/lkpd", submitLkpd);
-router2.patch("/submissions/:id/grade", gradeSubmission);
-router2.post("/:roomCode/upload", upload.single("photo"), uploadPhoto);
+router2.patch("/submissions/:id/grade", authMiddleware, gradeSubmission);
 router2.get("/:roomCode/export/excel", exportExcel);
 var sessionRoutes_default = router2;
 function errorHandler(err, _req, res, _next) {
@@ -978,8 +942,10 @@ function createApp() {
       origin: (origin, callback) => {
         if (!origin || allowedOrigins.includes(origin) || origin.endsWith(".vercel.app")) {
           callback(null, true);
-        } else {
+        } else if (process.env.NODE_ENV !== "production" && !process.env.VERCEL) {
           callback(null, true);
+        } else {
+          callback(new Error("Origin tidak diizinkan oleh kebijakan CORS."));
         }
       },
       credentials: true,
@@ -988,8 +954,6 @@ function createApp() {
   );
   app.use(express.json({ limit: "10mb" }));
   app.use(express.urlencoded({ extended: true, limit: "10mb" }));
-  const uploadDir2 = process.env.VERCEL ? path2.join("/tmp", "uploads") : path2.resolve(process.cwd(), "uploads");
-  app.use("/uploads", express.static(uploadDir2));
   app.get(["/api/health", "/health", "/api", "/api/index.ts"], (_req, res) => {
     res.status(200).json({
       status: "ok",

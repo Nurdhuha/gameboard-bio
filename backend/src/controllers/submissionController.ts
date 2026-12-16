@@ -166,28 +166,6 @@ export async function gradeSubmission(req: Request, res: Response): Promise<void
   }
 }
 
-export async function uploadPhoto(req: Request, res: Response): Promise<void> {
-  try {
-    if (!req.file) {
-      res.status(400).json({ success: false, message: 'Berkas foto tidak ditemukan.' });
-      return;
-    }
-
-    const host = req.get('host') || 'localhost:5000';
-    const protocol = req.protocol || 'http';
-    const photoUrl = `${protocol}://${host}/uploads/${req.file.filename}`;
-
-    res.json({
-      success: true,
-      message: 'Foto observasi berhasil diunggah.',
-      filename: req.file.filename,
-      photoUrl,
-    });
-  } catch (error: any) {
-    res.status(500).json({ success: false, message: error.message || 'Gagal mengunggah foto.' });
-  }
-}
-
 export async function exportExcel(req: Request, res: Response): Promise<void> {
   try {
     const rawCode = String(req.params.roomCode || '').toUpperCase().trim();
