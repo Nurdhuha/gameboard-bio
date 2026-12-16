@@ -207,12 +207,15 @@ export async function runVirtualTeacher(baseUrl, sessionCtx, metrics, stopSignal
  * Menutup sesi kelas (end) sebelum cleanup.
  */
 export async function endTeacherSession(baseUrl, sessionCtx, metrics) {
-  const { roomCode } = sessionCtx;
+  const { roomCode, token } = sessionCtx;
   await measuredFetch(
     metrics,
     'POST /api/sessions/:roomCode/end',
     `${baseUrl}/api/sessions/${encodeURIComponent(roomCode)}/end`,
-    { method: 'POST' }
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    }
   );
 }
 
@@ -294,21 +297,8 @@ export async function runVirtualStudent(baseUrl, studentIdx, sessionCtx, metrics
 
       if (stopSignal.aborted) break;
 
-      // Upload foto observasi (1 kali per beberapa aksi agar realistis)
-      let photoUrl = null;
-      if (step % 2 === 0) {
-        const form = new FormData();
-        form.append('photo', new Blob([TINY_PNG_BUFFER], { type: 'image/png' }), `obs-${studentIdx}.png`);
-        const upRes = await measuredFetch(
-          metrics,
-          'POST /api/sessions/:roomCode/upload',
-          `${baseUrl}/api/sessions/${encodeURIComponent(roomCode)}/upload`,
-          { method: 'POST', body: form }
-        );
-        photoUrl = upRes.data?.photoUrl || null;
-      }
-
-      if (stopSignal.aborted) break;
+      // Gunakan tautan Google Drive untuk bukti foto observasi (1 kali per beberapa aksi)
+      const photoUrl = step % 2 === 0 ? 'https://drive.google.com/file/d/ecoplay-sample/view' : null;
 
       // Submit LKPD
       await measuredFetch(
