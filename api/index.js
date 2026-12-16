@@ -318,6 +318,7 @@ async function removeTeam(req, res) {
       return;
     }
     if (!assertTeacherOwnsSession(req, res, session)) return;
+    if (!assertTeacherOwnsSession(req, res, session)) return;
     const count = await db("teams").where({ session_id: session.id }).count("id as c").first();
     if (Number(count?.c || 0) <= 2) {
       res.status(400).json({ success: false, message: "Minimal harus ada 2 kelompok dalam permainan." });
@@ -434,6 +435,7 @@ async function startSession(req, res) {
       res.status(404).json({ success: false, message: "Sesi kelas tidak ditemukan." });
       return;
     }
+    if (!assertTeacherOwnsSession(req, res, session)) return;
     const [updated] = await db("game_sessions").where({ id: session.id }).update({
       phase: "spin",
       active_zone: 1
@@ -450,13 +452,14 @@ async function startSession(req, res) {
 }
 async function updatePhase(req, res) {
   try {
-    const sessionId = await getSessionIdByCode(req.params.roomCode);
-    if (!sessionId) {
+    const session = await findSessionByCode(req.params.roomCode);
+    if (!session) {
       res.status(404).json({ success: false, message: "Sesi kelas tidak ditemukan." });
       return;
     }
+    if (!assertTeacherOwnsSession(req, res, session)) return;
     const { phase, activeZone } = req.body;
-    const [updated] = await db("game_sessions").where({ id: sessionId }).update({
+    const [updated] = await db("game_sessions").where({ id: session.id }).update({
       phase: phase || void 0,
       active_zone: activeZone || void 0
     }).returning("*");
@@ -478,6 +481,7 @@ async function resetSession(req, res) {
       res.status(404).json({ success: false, message: "Sesi tidak ditemukan." });
       return;
     }
+    if (!assertTeacherOwnsSession(req, res, session)) return;
     await db.transaction(async (trx) => {
       await trx("teams").where({ session_id: session.id }).update({
         current_tile: 0,
@@ -503,6 +507,7 @@ async function endSession(req, res) {
       res.status(404).json({ success: false, message: "Sesi kelas tidak ditemukan." });
       return;
     }
+    if (!assertTeacherOwnsSession(req, res, session)) return;
     await db.transaction(async (trx) => {
       await trx("teams").where({ session_id: session.id }).update({
         current_tile: 0,
@@ -873,16 +878,19 @@ async function gradeSubmission(req, res) {
       res.status(400).json({ success: false, message: "Skor rubrik harus bernilai antara 0 s.d. 3." });
       return;
     }
+    const existing = await db("lkpd_submissions").where({ id }).first();
+    if (!existing) {
+      res.status(404).json({ success: false, message: "Jawaban LKPD tidak ditemukan." });
+      return;
+    }
+    const session = await db("game_sessions").where({ id: existing.session_id }).first();
+    if (session && !assertTeacherOwnsSession(req, res, session)) return;
     const now = /* @__PURE__ */ new Date();
     const [submission] = await db("lkpd_submissions").where({ id }).update({
       score,
       teacher_feedback: teacherFeedback !== void 0 ? teacherFeedback : null,
       graded_at: now
     }).returning("*");
-    if (!submission) {
-      res.status(404).json({ success: false, message: "Jawaban LKPD tidak ditemukan." });
-      return;
-    }
     const [updatedTeam] = await db("teams").where({ id: submission.team_id }).update({
       total_lkpd_score: db.raw("(SELECT COALESCE(SUM(score), 0) FROM lkpd_submissions WHERE session_id = ? AND team_id = ?)", [submission.session_id, submission.team_id]),
       updated_at: now
@@ -950,6 +958,7 @@ function errorHandler(err, _req, res, _next) {
 }
 function createApp() {
   const app = express();
+  app.disable("x-powered-by");
   const allowedOrigins = [
     process.env.FRONTEND_URL || "http://localhost:5173",
     "http://localhost:5173",

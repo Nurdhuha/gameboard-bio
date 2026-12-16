@@ -7,6 +7,7 @@ import { db } from './config/database';
 
 export function createApp(): Application {
   const app = express();
+  app.disable('x-powered-by');
 
   const allowedOrigins = [
     process.env.FRONTEND_URL || 'http://localhost:5173',
